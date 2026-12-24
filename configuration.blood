@@ -1,0 +1,25 @@
+namespace paste_server
+
+const MINIMUM_LIFETIME_SECONDS: u64 = 60
+const MAXIMUM_LIFETIME_SECONDS: u64 = 31_536_000
+const EDIT_KEY_BYTES: u64 = 32
+const MAXIMUM_STORED_BYTES: i64 = 5_368_709_120
+const OPENS_PER_MINUTE: u64 = 120
+const REMEMBERED_CLIENTS: u64 = 10_000
+const CLEANUP_INTERVAL_MILLISECONDS: u64 = 60_000
+const MAXIMUM_CONNECTIONS: u64 = 1_000
+const NANOSECONDS_PER_SECOND: i64 = 1_000_000_000
+
+struct Configuration { port: u16, data_folder: str, frontend_folder: str }
+
+fn read_configuration() -> Configuration needs { std.sys.Env } fails { std.NotFound, std.Malformed, std.Overflow } {
+    Configuration {
+        port: std.num.parse_u64(read_setting("PASTE_PORT")?)?.to_u16(),
+        data_folder: read_setting("PASTE_DATA_FOLDER")?,
+        frontend_folder: read_setting("PASTE_FRONTEND_FOLDER")?,
+    }
+}
+
+fn read_setting(name: str) -> str needs { std.sys.Env } fails { std.NotFound } {
+    std.sys.Env.var(name) ?? fail std.NotFound {}
+}

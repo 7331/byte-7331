@@ -1,0 +1,9 @@
+namespace paste_server
+
+fn random_bytes(size_bytes: u64) -> Vec<u8> needs { std.sys.Random } fails { SiteError } {
+    std.sys.Random.bytes(size_bytes) catch { std.os.Errno { .. } => fail SiteError.StorageFailed }
+}
+
+fn hash_key(key: str) -> str { std.enc.hex_32(std.crypto.sha256(key)) }
+
+fn has_key(key: str, key_sha256: str) -> bool { std.crypto.ct_eq(hash_key(key), key_sha256) }

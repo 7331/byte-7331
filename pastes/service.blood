@@ -1,0 +1,156 @@
+namespace paste_server
+
+/// Text links: save a text, read it, open it when it burns or has a password, change it, delete it.
+@derive(http.Api)
+service Pastes {
+    // 8 MB. Blood wants a plain number here, not a constant.
+    @http.post(path: "/pastes", status: 201, max_body: 8388608)
+    @http.body(body)
+    @http.headers(client_ip: "X-Real-IP")
+    fn create_paste(body: PasteCreateBody, client_ip: Option<str>) -> CreatedPaste fails { SiteError }
+
+    @http.get(path: "/pastes/{paste_id}")
+    @http.headers(edit_key: "X-Edit-Key", client_ip: "X-Real-IP")
+    fn get_paste(paste_id: str, edit_key: Option<str>, client_ip: Option<str>) -> PasteResponse fails { SiteError }
+
+    @http.post(path: "/pastes/{paste_id}/open")
+    @http.body(body)
+    @http.headers(client_ip: "X-Real-IP")
+    fn open_paste(paste_id: str, body: PasteOpenBody, client_ip: Option<str>) -> PasteResponse fails { SiteError }
+
+    @http.patch(path: "/pastes/{paste_id}", max_body: 8388608)
+    @http.body(body)
+    @http.headers(edit_key: "X-Edit-Key")
+    fn update_paste(paste_id: str, body: PasteUpdateBody, edit_key: str) -> PasteResponse fails { SiteError }
+
+    @http.delete(path: "/pastes/{paste_id}")
+    @http.headers(edit_key: "X-Edit-Key")
+    fn delete_paste(paste_id: str, edit_key: str) -> bool fails { SiteError }
+}
+
+layer PastesInDatabase: Pastes needs { sql.Db, std.sys.Clock, std.sys.Random, std.Log } fails { ratelimit.Error } {
+    let save_limiter: std.sync.Shared<std.sync.Mutex<ratelimit.KeyedLimiter<str>>> = open_client_limiter(SAVES_PER_MINUTE)?
+    let open_limiter: std.sync.Shared<std.sync.Mutex<ratelimit.KeyedLimiter<str>>> = open_client_limiter(OPENS_PER_MINUTE)?
+
+    /// Saves a text and gives you its edit key. You see that key once: we only keep its hash.
+    fn create_paste(body: PasteCreateBody, client_ip: Option<str>) -> CreatedPaste fails { SiteError } {
+        require_request_budget(save_limiter, client_ip)?
+        require_one_text(body.content, body.encrypted)?
+        let paste_id = std.enc.hex_str(random_bytes(PASTE_ID_BYTES)?)
+        let edit_key = std.enc.base64_str(random_bytes(EDIT_KEY_BYTES)?, .UrlNoPad)
+        let created_at = now_seconds()
+        let (ciphertext, nonce, encryption_version) = split_encrypted_text(body.encrypted)
+        let paste = PasteRow {
+            id: paste_id,
+            title: body.title.clone(),
+            language: body.language.clone(),
+            content: body.content.clone(),
+            ciphertext,
+            nonce,
+            encryption_version,
+            password_salt: body.password.clone().map({ move password => password.salt.clone() }),
+            open_key_sha256: body.password.clone().map({ move password => hash_key(password.open_key) }),
+            edit_key_sha256: hash_key(edit_key),
+            burns_after_opening: body.burns_after_opening,
+            size_bytes: text_size_bytes(body.content, body.encrypted),
+            created_at,
+            expires_at: created_at + parse_lifetime_seconds(body.expires_in_seconds)?,
+        }
+        if needs_opening(paste) && body.content.is_some() { fail SiteError.InvalidRequest }
+        require_free_storage(paste.size_bytes)?
+        insert_paste(paste) catch { _ => fail SiteError.StorageFailed }
+        std.Log.info("paste_created", [.Str("paste_id", paste.id)])
+        CreatedPaste { paste: present_paste(paste, .Owner), edit_key }
+    }
+
+    /// Shows a paste. If it still has to be opened you see what it is, but not its text, unless you have its edit key.
+    fn get_paste(paste_id: str, edit_key: Option<str>, client_ip: Option<str>) -> PasteResponse fails { SiteError } {
+        require_request_budget(open_limiter, client_ip)?
+        let paste = get_paste_row(paste_id)?
+        if edit_key is .Some(shown_key) && has_key(shown_key, paste.edit_key_sha256) { return present_paste(paste, .Owner) }
+        present_paste(paste, if needs_opening(paste) { .Unopened } else { .Reader })
+    }
+
+    /// Opens a sealed paste. The password is checked first, so a wrong guess never burns the text, and
+    /// deleting it hands the text to one opener even when two people open it at the same moment.
+    fn open_paste(paste_id: str, body: PasteOpenBody, client_ip: Option<str>) -> PasteResponse fails { SiteError } {
+        require_request_budget(open_limiter, client_ip)?
+        let paste = get_paste_row(paste_id)?
+        if paste.open_key_sha256 is .Some(open_key_sha256) {
+            let .Some(open_key) = body.open_key else { fail SiteError.WrongPassword }
+            if !has_key(open_key, open_key_sha256) { fail SiteError.WrongPassword }
+        }
+        if paste.burns_after_opening {
+            if !delete_paste_row(paste_id)? { fail SiteError.NotFound }
+            std.Log.info("paste_burned", [.Str("paste_id", paste_id)])
+        }
+        present_paste(paste, .Reader)
+    }
+
+    /// Saves your changes. A paste that has to be opened still only takes encrypted text.
+    fn update_paste(paste_id: str, body: PasteUpdateBody, edit_key: str) -> PasteResponse fails { SiteError } {
+        require_one_text(body.content, body.encrypted)?
+        let paste = get_paste_row(paste_id)?
+        if !has_key(edit_key, paste.edit_key_sha256) { fail SiteError.WrongEditKey }
+        if needs_opening(paste) && body.content.is_some() { fail SiteError.InvalidRequest }
+        let expires_at = match body.expires_in_seconds {
+            .Some(lifetime_seconds) => now_seconds() + parse_lifetime_seconds(lifetime_seconds)?,
+            .None => paste.expires_at,
+        }
+        require_free_storage(text_size_bytes(body.content, body.encrypted))?
+        save_paste_changes(paste_id, body, expires_at) catch { _ => fail SiteError.StorageFailed }
+        present_paste(get_paste_row(paste_id)?, .Owner)
+    }
+
+    fn delete_paste(paste_id: str, edit_key: str) -> bool fails { SiteError } {
+        let paste = get_paste_row(paste_id)?
+        if !has_key(edit_key, paste.edit_key_sha256) { fail SiteError.WrongEditKey }
+        if !delete_paste_row(paste_id)? { fail SiteError.NotFound }
+        true
+    }
+}
+
+fn present_paste(paste: PasteRow, viewer: PasteViewer) -> PasteResponse {
+    let is_sealed = viewer == .Unopened
+    PasteResponse {
+        id: paste.id.clone(),
+        title: paste.title.clone(),
+        language: paste.language.clone(),
+        content: if is_sealed { .None } else { paste.content.clone() },
+        encrypted: if is_sealed { .None } else { read_encrypted_text(paste) },
+        is_encrypted: paste.ciphertext.is_some(),
+        password_salt: paste.password_salt.clone(),
+        burns_after_opening: paste.burns_after_opening,
+        is_sealed,
+        can_edit: viewer == .Owner,
+        created_at: format_seconds(paste.created_at),
+        expires_at: format_seconds(paste.expires_at),
+    }
+}
+
+/// Whether this paste burns or has a password. Its text always has to arrive encrypted: the database can't
+/// wipe deleted text from the disk, so we never hold the readable text at all.
+fn needs_opening(paste: PasteRow) -> bool { paste.burns_after_opening || paste.open_key_sha256.is_some() }
+
+fn read_encrypted_text(paste: PasteRow) -> Option<EncryptedText> {
+    let .Some(ciphertext) = paste.ciphertext else { return .None }
+    let .Some(nonce) = paste.nonce else { return .None }
+    let .Some(version) = paste.encryption_version else { return .None }
+    .Some(EncryptedText { ciphertext: ciphertext.clone(), nonce: nonce.clone(), version })
+}
+
+/// The three columns an encrypted text is stored in, all empty for plain text.
+fn split_encrypted_text(encrypted: Option<EncryptedText>) -> (Option<str>, Option<str>, Option<i64>) {
+    let .Some(sealed) = encrypted else { return (.None, .None, .None) }
+    (.Some(sealed.ciphertext.clone()), .Some(sealed.nonce.clone()), .Some(sealed.version))
+}
+
+fn require_one_text(content: Option<str>, encrypted: Option<EncryptedText>) fails { SiteError } {
+    if content.is_some() == encrypted.is_some() { fail SiteError.InvalidRequest }
+}
+
+fn text_size_bytes(content: Option<str>, encrypted: Option<EncryptedText>) -> i64 {
+    if content is .Some(text) { return text.len().to_i64() }
+    if encrypted is .Some(sealed) { return sealed.ciphertext.len().to_i64() }
+    0
+}

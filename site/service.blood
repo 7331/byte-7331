@@ -1,0 +1,72 @@
+namespace paste_server
+
+@derive(std.Json)
+struct HealthResponse { status: str }
+
+/// Every address the server answers: the two APIs, raw text, images, and the pages for all the rest.
+@derive(http.Api)
+service Site {
+    @http.mount(path: "/api/media")
+    fn media(mut request: http.At<Media.Routes>) -> http.Response
+
+    @http.mount(path: "/api")
+    fn pastes(mut request: http.At<Pastes.Routes>) -> http.Response
+
+    @http.get(path: "/health")
+    fn get_health() -> HealthResponse
+
+    @http.get(path: "/robots.txt")
+    fn get_robots() -> str
+
+    @http.get(path: "/{paste_id}/raw")
+    @http.headers(client_ip: "X-Real-IP")
+    fn get_raw_paste(paste_id: str, client_ip: Option<str>) -> http.Response
+
+    @http.get(path: "/*file_path")
+    @http.request(request)
+    fn get_page(file_path: str, request: http.Request) -> http.Response
+}
+
+layer SiteFromFolders(frontend_folder: str, media_folder: str): Site needs { Pastes, Media, sql.Db, std.sys.Clock, std.sys.Fs } {
+    fn media(mut request: http.At<Media.Routes>) -> http.Response { hide_from_search(Media.handle(mut request)).with_header("Cache-Control", "no-store") }
+
+    fn pastes(mut request: http.At<Pastes.Routes>) -> http.Response { hide_from_search(Pastes.handle(mut request)).with_header("Cache-Control", "no-store") }
+
+    fn get_health() -> HealthResponse { HealthResponse { status: "ok" } }
+
+    fn get_robots() -> str { "User-agent: *\nDisallow: /\n" }
+
+    /// Link previews and scripts read this address too, so a sealed or encrypted paste is not there.
+    fn get_raw_paste(paste_id: str, client_ip: Option<str>) -> http.Response {
+        let paste = Pastes.get_paste(paste_id, .None, client_ip) catch { site_error => return http.Response.status(http.status_of(site_error)) }
+        let .Some(content) = paste.content else { return http.Response.status(404) }
+        hide_from_search(http.Response.text(200, content.clone()))
+            .with_header("Cache-Control", "no-store")
+            .with_header("Content-Security-Policy", PAGE_CONTENT_SECURITY_POLICY)
+    }
+
+    fn get_page(file_path: str, request: http.Request) -> http.Response {
+        if is_image_address(file_path) {
+            return hide_from_search(serve_image(media_folder, file_path, request)).with_header("Content-Security-Policy", IMAGE_CONTENT_SECURITY_POLICY)
+        }
+        let folder = std.path.OsPath.from_str(frontend_folder)
+        if file_path.starts_with("assets/") {
+            return hide_from_search(http.serve_file(folder, file_path, request, http.FileOptions { cache_control: .Some("public, max-age=31536000, immutable") }))
+        }
+        let file = http.serve_file(folder, file_path, request, http.FileOptions { cache_control: .Some("no-cache") })
+        let page = if file.status == 404 {
+            http.serve_file(folder, "index.html", request, http.FileOptions { cache_control: .Some("no-store") })
+        } else { file }
+        hide_from_search(page).with_header("Content-Security-Policy", PAGE_CONTENT_SECURITY_POLICY)
+    }
+}
+
+/// An image link is 32 letters and digits, a dot and the image type; no page file looks like that.
+fn is_image_address(file_path: str) -> bool { file_path.len() > MEDIA_ID_BYTES * 2 && file_path.byte(MEDIA_ID_BYTES * 2) == '.' && !file_path.contains("/") }
+
+fn hide_from_search(move response: http.Response) -> http.Response {
+    response
+        .with_header("X-Robots-Tag", "noindex")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Referrer-Policy", "no-referrer")
+}

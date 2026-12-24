@@ -1,0 +1,15 @@
+namespace paste_server
+
+/// The edit key is shown once: the browser that uploaded the image keeps it to delete the image later.
+@derive(std.Json, Eq, Show)
+struct CreatedMedia { id: str, url: str, expires_at: str, edit_key: str }
+
+@derive(sql.Row)
+struct MediaRow {
+    id: str,
+    extension: str,
+    size_bytes: i64,
+    burns_after_opening: bool,
+    edit_key_sha256: str,
+    expires_at: i64,
+}

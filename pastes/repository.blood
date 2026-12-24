@@ -1,0 +1,40 @@
+namespace paste_server
+
+fn get_paste_row(paste_id: str) -> PasteRow needs { sql.Db, std.sys.Clock } fails { SiteError } {
+    let now = now_seconds()
+    let paste = sql"SELECT * FROM pastes WHERE id = $paste_id AND expires_at > $now".query_opt<PasteRow>() catch { _ => fail SiteError.StorageFailed }
+    paste ?? fail SiteError.NotFound
+}
+
+fn insert_paste(paste: PasteRow) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+INSERT INTO pastes(
+    id, title, language, content, ciphertext, nonce, encryption_version,
+    password_salt, open_key_sha256, edit_key_sha256, burns_after_opening, size_bytes, created_at, expires_at
+) VALUES(
+    ${paste.id}, ${paste.title}, ${paste.language}, ${paste.content}, ${paste.ciphertext}, ${paste.nonce}, ${paste.encryption_version},
+    ${paste.password_salt}, ${paste.open_key_sha256}, ${paste.edit_key_sha256}, ${paste.burns_after_opening}, ${paste.size_bytes}, ${paste.created_at}, ${paste.expires_at}
+)
+""".exec()?
+}
+
+fn save_paste_changes(paste_id: str, body: PasteUpdateBody, expires_at: i64) needs { sql.Db } fails { sql.Error } {
+    let (ciphertext, nonce, encryption_version) = split_encrypted_text(body.encrypted)
+    let _ = sql"""
+UPDATE pastes SET
+    title = ${body.title}, language = ${body.language}, content = ${body.content},
+    ciphertext = $ciphertext, nonce = $nonce, encryption_version = $encryption_version,
+    size_bytes = ${text_size_bytes(body.content, body.encrypted)}, expires_at = $expires_at
+WHERE id = $paste_id
+""".exec()?
+}
+
+fn delete_paste_row(paste_id: str) -> bool needs { sql.Db } fails { SiteError } {
+    let deleted_count = sql"DELETE FROM pastes WHERE id = $paste_id".exec() catch { _ => fail SiteError.StorageFailed }
+    deleted_count > 0
+}
+
+fn delete_expired_pastes() -> u64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = now_seconds()
+    sql"DELETE FROM pastes WHERE expires_at <= $now".exec()?.to_u64()
+}

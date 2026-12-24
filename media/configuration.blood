@@ -1,0 +1,6 @@
+namespace paste_server
+
+const MEDIA_ID_BYTES: u64 = 16
+const MAXIMUM_IMAGE_BYTES: u64 = 26_214_400
+const UPLOADS_PER_MINUTE: u64 = 10
+const SEALED_IMAGE_EXTENSION: str = "sealed"

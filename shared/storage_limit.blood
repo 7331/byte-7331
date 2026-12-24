@@ -1,0 +1,11 @@
+namespace paste_server
+
+@derive(sql.Row, Copy)
+struct StoredBytes { total: i64 }
+
+/// Text and images share one limit, so nobody can fill the disk.
+fn require_free_storage(new_bytes: i64) needs { sql.Db } fails { SiteError } {
+    let stored = sql"SELECT (SELECT coalesce(sum(size_bytes), 0) FROM pastes) + (SELECT coalesce(sum(size_bytes), 0) FROM media) AS total".query_opt<StoredBytes>() catch { _ => fail SiteError.StorageFailed }
+    let .Some(used) = stored else { fail SiteError.StorageFailed }
+    if used.total + new_bytes > MAXIMUM_STORED_BYTES { fail SiteError.StorageFull }
+}

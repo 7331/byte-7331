@@ -1,0 +1,46 @@
+namespace paste_server
+
+fn site_migrations() -> Vec<sql.Migration> {
+    [
+        sql.Migration {
+            version: 1,
+            name: "create_pastes",
+            up: """
+CREATE TABLE pastes(
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    language TEXT NOT NULL,
+    content TEXT,
+    ciphertext TEXT,
+    nonce TEXT,
+    encryption_version INTEGER,
+    password_salt TEXT,
+    open_key_sha256 TEXT,
+    edit_key_sha256 TEXT NOT NULL,
+    burns_after_opening INTEGER NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    CHECK ((content IS NULL) <> (ciphertext IS NULL)),
+    CHECK ((password_salt IS NULL) = (open_key_sha256 IS NULL))
+)
+""",
+        },
+        sql.Migration { version: 2, name: "index_pastes_expires_at", up: "CREATE INDEX pastes_expires_at ON pastes(expires_at)" },
+        sql.Migration {
+            version: 3,
+            name: "create_media",
+            up: """
+CREATE TABLE media(
+    id TEXT PRIMARY KEY,
+    extension TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    burns_after_opening INTEGER NOT NULL,
+    edit_key_sha256 TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+)
+""",
+        },
+        sql.Migration { version: 4, name: "index_media_expires_at", up: "CREATE INDEX media_expires_at ON media(expires_at)" },
+    ]
+}

@@ -1,0 +1,4 @@
+namespace paste_server
+
+const PASTE_ID_BYTES: u64 = 8
+const SAVES_PER_MINUTE: u64 = 30

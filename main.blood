@@ -1,0 +1,36 @@
+namespace paste_server
+
+pub fn main() fails { std.NotFound, std.Malformed, std.Overflow, sql.Error, std.sys.IoError, http.RouteConflict, ratelimit.Error } {
+    provide { std.sys.Host, std.Log.Null, log.Stderr(log.Stderr.Config { format: .Json }) } {
+        let configuration = read_configuration()?
+        let media_folder = std.path.join(configuration.data_folder, "media")
+        std.sys.Fs.make_dir_all(media_folder)?
+        provide { sql.sqlite.Open(std.path.join(configuration.data_folder, "pastes.db"), .{}) } {
+            let _ = sql.migrate(site_migrations())?
+            delete_files_without_row(media_folder)?
+            serve_site(configuration, media_folder)?
+        }
+    }
+}
+
+fn serve_site(configuration: Configuration, media_folder: str) needs { std.sys.Host, sql.Db, std.Log } fails { std.sys.IoError, http.RouteConflict, ratelimit.Error } {
+    provide { PastesInDatabase, MediaInFolder(media_folder), SiteFromFolders(configuration.frontend_folder, media_folder), Site.App } {
+        let listener = http.listen_on(http.ANY_ADDR, configuration.port)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer signals.close() ?? ()
+        std.Log.info("server_started", [.Uint("port", configuration.port.to_u64())])
+        let options = http.ServeOptions { tick_ms: .Some(CLEANUP_INTERVAL_MILLISECONDS), max_conns: MAXIMUM_CONNECTIONS }
+        http.serve_on_signals(listener, signals, options, { _ =>
+            delete_expired(media_folder) catch { _ => std.Log.error("expired_not_deleted", []) }
+            .Continue
+        })?
+    }
+}
+
+fn delete_expired(media_folder: str) needs { sql.Db, std.sys.Clock, std.sys.Fs, std.Log } fails { sql.Error, std.sys.IoError } {
+    let paste_count = delete_expired_pastes()?
+    let media_count = delete_expired_media()?
+    if media_count > 0 { delete_files_without_row(media_folder)? }
+    if paste_count + media_count > 0 { std.Log.info("expired_deleted", [.Uint("pastes", paste_count), .Uint("media", media_count)]) }
+}

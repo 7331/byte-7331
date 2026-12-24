@@ -1,0 +1,75 @@
+namespace paste_server
+
+@derive(std.Json, Eq, Show)
+struct EncryptedText { ciphertext: str, nonce: str, version: i64 }
+
+/// The browser turns a password into two values: one encrypts the text and never leaves the browser,
+/// the other is the open key it shows us to get the encrypted text.
+@derive(std.Json)
+struct PasswordLock { salt: str, open_key: str }
+
+@derive(std.Json)
+struct PasteCreateBody {
+    title: str,
+    language: str,
+    content: Option<str>,
+    encrypted: Option<EncryptedText>,
+    password: Option<PasswordLock>,
+    burns_after_opening: bool,
+    expires_in_seconds: u64,
+}
+
+/// Leaving out the expiry keeps the one the paste has.
+@derive(std.Json)
+struct PasteUpdateBody {
+    title: str,
+    language: str,
+    content: Option<str>,
+    encrypted: Option<EncryptedText>,
+    expires_in_seconds: Option<u64>,
+}
+
+@derive(std.Json)
+struct PasteOpenBody { open_key: Option<str> }
+
+/// A sealed paste shows what it is but not its text: you have to open it first.
+@derive(std.Json, Eq, Show)
+struct PasteResponse {
+    id: str,
+    title: str,
+    language: str,
+    content: Option<str>,
+    encrypted: Option<EncryptedText>,
+    is_encrypted: bool,
+    password_salt: Option<str>,
+    burns_after_opening: bool,
+    is_sealed: bool,
+    can_edit: bool,
+    created_at: str,
+    expires_at: str,
+}
+
+@derive(std.Json)
+struct CreatedPaste { paste: PasteResponse, edit_key: str }
+
+/// Who is looking: the one with the edit key, someone who may read it, or someone who hasn't opened it yet.
+@derive(Copy, Eq)
+enum PasteViewer { Owner, Reader, Unopened }
+
+@derive(sql.Row)
+struct PasteRow {
+    id: str,
+    title: str,
+    language: str,
+    content: Option<str>,
+    ciphertext: Option<str>,
+    nonce: Option<str>,
+    encryption_version: Option<i64>,
+    password_salt: Option<str>,
+    open_key_sha256: Option<str>,
+    edit_key_sha256: str,
+    burns_after_opening: bool,
+    size_bytes: i64,
+    created_at: i64,
+    expires_at: i64,
+}

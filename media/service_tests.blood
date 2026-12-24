@@ -1,0 +1,48 @@
+namespace paste_server
+
+// Ways this can fail: something that isn't an image gets a link, a burn image arrives readable or opens twice,
+// someone without the edit key deletes an image, a deleted image leaves its file behind.
+
+fn sample_image() -> Vec<u8> { [137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3] }
+
+fn open_media_folder() -> str needs { std.sys.Host } fails { std.sys.IoError } {
+    let media_folder = "/tmp/paste-blood-tests-${std.sys.Clock.now()}"
+    std.sys.Fs.make_dir_all(media_folder)?
+    media_folder
+}
+
+test "an image keeps its type and is deleted with its edit key, file and all" {
+    provide { std.sys.Host, std.Log.Null, sql.sqlite.Memory } {
+        let _ = sql.migrate(site_migrations())?
+        let media_folder = open_media_folder()?
+        defer { std.sys.Fs.remove_tree(media_folder) ?? () }
+        provide { MediaInFolder(media_folder), Media.App, http.Call.Loopback } {
+            let api = Media.Client { base: "http://local" }
+            let created = api.create_media(sample_image(), 3600, false, .None)?
+            assert created.url == "/${created.id}.png"
+            assert std.sys.Fs.list(media_folder)?.len() == 1
+            assert api.open_media(created.id, .None)?.status == 404
+            assert (try api.delete_media(created.id, "wrong")).is_err()
+            assert api.delete_media(created.id, created.edit_key)?
+            assert std.sys.Fs.list(media_folder)?.len() == 0
+            assert (try api.create_media([60, 115, 118, 103, 62], 3600, false, .None)).is_err()
+        }
+    }
+}
+
+test "a burn image has to arrive encrypted and opens once" {
+    provide { std.sys.Host, std.Log.Null, sql.sqlite.Memory } {
+        let _ = sql.migrate(site_migrations())?
+        let media_folder = open_media_folder()?
+        defer { std.sys.Fs.remove_tree(media_folder) ?? () }
+        provide { MediaInFolder(media_folder), Media.App, http.Call.Loopback } {
+            let api = Media.Client { base: "http://local" }
+            assert (try api.create_media(sample_image(), 3600, true, .None)).is_err()
+            let created = api.create_media([1, 2, 3], 3600, true, .None)?
+            assert created.url == "/${created.id}"
+            assert api.open_media(created.id, .None)?.status == 200
+            assert api.open_media(created.id, .None)?.status == 404
+            assert std.sys.Fs.list(media_folder)?.len() == 0
+        }
+    }
+}

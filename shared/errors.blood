@@ -1,0 +1,17 @@
+namespace paste_server
+
+/// What a request can fail with, and the status it answers with. The page has the words for each status.
+@derive(Copy)
+enum SiteError { NotFound, InvalidRequest, WrongEditKey, WrongPassword, TooManyRequests, StorageFailed, StorageFull }
+
+impl http.Status for SiteError {
+    fn status(site_error: Self) -> u16 {
+        match site_error {
+            .NotFound => 404,
+            .InvalidRequest | .WrongEditKey | .WrongPassword => 400,
+            .TooManyRequests => 429,
+            .StorageFailed => 500,
+            .StorageFull => 507,
+        }
+    }
+}

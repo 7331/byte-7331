@@ -1,0 +1,12 @@
+namespace paste_server
+
+fn parse_lifetime_seconds(lifetime_seconds: u64) -> i64 fails { SiteError } {
+    if lifetime_seconds < MINIMUM_LIFETIME_SECONDS || lifetime_seconds > MAXIMUM_LIFETIME_SECONDS { fail SiteError.InvalidRequest }
+    lifetime_seconds.to_i64()
+}
+
+fn now_seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / NANOSECONDS_PER_SECOND }
+
+fn format_seconds(seconds: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: seconds * NANOSECONDS_PER_SECOND })
+}

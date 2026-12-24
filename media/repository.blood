@@ -1,0 +1,45 @@
+namespace paste_server
+
+fn media_file_path(media_folder: str, media: MediaRow) -> str { std.path.join(media_folder, "${media.id}.${media.extension}") }
+
+fn get_media_row(media_id: str) -> MediaRow needs { sql.Db, std.sys.Clock } fails { SiteError } {
+    let now = now_seconds()
+    let media = sql"SELECT * FROM media WHERE id = $media_id AND expires_at > $now".query_opt<MediaRow>() catch { _ => fail SiteError.StorageFailed }
+    media ?? fail SiteError.NotFound
+}
+
+fn insert_media(media: MediaRow) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"""
+INSERT INTO media(id, extension, size_bytes, burns_after_opening, edit_key_sha256, expires_at)
+VALUES(${media.id}, ${media.extension}, ${media.size_bytes}, ${media.burns_after_opening}, ${media.edit_key_sha256}, ${media.expires_at})
+""".exec()?
+}
+
+fn delete_media_row(media_id: str) -> bool needs { sql.Db } fails { SiteError } {
+    let deleted_count = sql"DELETE FROM media WHERE id = $media_id".exec() catch { _ => fail SiteError.StorageFailed }
+    deleted_count > 0
+}
+
+/// A file that can't be removed now goes with the next `delete_files_without_row`.
+fn remove_media_file(path: str) needs { std.sys.Fs, std.Log } {
+    std.sys.Fs.remove(path) catch { _ => std.Log.error("media_file_not_removed", [.Str("path", path)]) }
+}
+
+fn delete_expired_media() -> u64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = now_seconds()
+    sql"DELETE FROM media WHERE expires_at <= $now".exec()?.to_u64()
+}
+
+/// Removes every file no row points to: expired images, and whatever a crash left half done.
+fn delete_files_without_row(media_folder: str) needs { sql.Db, std.sys.Fs, std.Log } fails { sql.Error, std.sys.IoError } {
+    for entry in std.sys.Fs.list(media_folder)? {
+        let media_id = read_media_id(entry.name)
+        let media = sql"SELECT * FROM media WHERE id = $media_id".query_opt<MediaRow>()?
+        if media.is_none() { remove_media_file(std.path.join(media_folder, entry.name)) }
+    }
+}
+
+fn read_media_id(file_name: str) -> str {
+    let parts = file_name.split_once(".") catch { std.NotFound { .. } => return file_name.clone() }
+    parts.before.clone()
+}

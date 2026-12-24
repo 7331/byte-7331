@@ -1,0 +1,105 @@
+namespace paste_server
+
+// Ways this can fail: the text shows before a burn paste is opened, a second opener gets it too, a wrong
+// password burns it, burned text stays readable on the disk, someone without the edit key changes or deletes a paste.
+
+fn sample_paste() -> PasteCreateBody {
+    PasteCreateBody {
+        title: "",
+        language: "text",
+        content: .Some("hello"),
+        encrypted: .None,
+        password: .None,
+        burns_after_opening: false,
+        expires_in_seconds: 86_400,
+    }
+}
+
+test "a saved paste can be read, changed and deleted with its edit key" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.Log.Null, sql.sqlite.Memory } {
+        let _ = sql.migrate(site_migrations())?
+        provide { PastesInDatabase, Pastes.App, http.Call.Loopback } {
+            let api = Pastes.Client { base: "http://local" }
+            let created = api.create_paste(sample_paste(), .None)?
+            let read = api.get_paste(created.paste.id, .None, .None)?
+            assert read.content == .Some("hello") && !read.can_edit
+            let update = PasteUpdateBody { title: "new", language: "text", content: .Some("changed"), encrypted: .None, expires_in_seconds: .None }
+            assert (try api.update_paste(created.paste.id, update, "wrong")).is_err()
+            let changed = api.update_paste(created.paste.id, update, created.edit_key)?
+            assert changed.content == .Some("changed") && changed.expires_at == created.paste.expires_at
+            assert (try api.delete_paste(created.paste.id, "wrong")).is_err()
+            assert api.delete_paste(created.paste.id, created.edit_key)?
+            assert (try api.delete_paste(created.paste.id, created.edit_key)).is_err()
+        }
+    }
+}
+
+test "a burn paste stays hidden until it is opened, and opens once" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.Log.Null, sql.sqlite.Memory } {
+        let _ = sql.migrate(site_migrations())?
+        provide { PastesInDatabase, Pastes.App, http.Call.Loopback } {
+            let api = Pastes.Client { base: "http://local" }
+            let created = api.create_paste(PasteCreateBody { content: .None, encrypted: .Some(EncryptedText { ciphertext: "sealed", nonce: "nonce", version: 1 }), burns_after_opening: true, ..sample_paste() }, .None)?
+            let sealed = api.get_paste(created.paste.id, .None, .None)?
+            assert sealed.is_sealed && sealed.encrypted == .None
+            let own = api.get_paste(created.paste.id, .Some(created.edit_key), .None)?
+            assert own.encrypted is .Some(_)
+            assert api.open_paste(created.paste.id, PasteOpenBody { open_key: .None }, .None)?.encrypted is .Some(_)
+            assert (try api.open_paste(created.paste.id, PasteOpenBody { open_key: .None }, .None)).is_err()
+        }
+    }
+}
+
+test "a wrong password does not burn the paste" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.Log.Null, sql.sqlite.Memory } {
+        let _ = sql.migrate(site_migrations())?
+        provide { PastesInDatabase, Pastes.App, http.Call.Loopback } {
+            let api = Pastes.Client { base: "http://local" }
+            let locked = PasteCreateBody {
+                content: .None,
+                encrypted: .Some(EncryptedText { ciphertext: "sealed", nonce: "nonce", version: 1 }),
+                password: .Some(PasswordLock { salt: "salt", open_key: "right" }),
+                burns_after_opening: true,
+                ..sample_paste()
+            }
+            let created = api.create_paste(locked, .None)?
+            let sealed = api.get_paste(created.paste.id, .None, .None)?
+            assert sealed.is_sealed && sealed.encrypted == .None && sealed.password_salt == .Some("salt")
+            assert (try api.open_paste(created.paste.id, PasteOpenBody { open_key: .Some("wrong") }, .None)).is_err()
+            assert (try api.open_paste(created.paste.id, PasteOpenBody { open_key: .None }, .None)).is_err()
+            let opened = api.open_paste(created.paste.id, PasteOpenBody { open_key: .Some("right") }, .None)?
+            assert opened.encrypted is .Some(_)
+            assert (try api.get_paste(created.paste.id, .None, .None)).is_err()
+        }
+    }
+}
+
+test "a bad lifetime and a paste without text are refused" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.Log.Null, sql.sqlite.Memory } {
+        let _ = sql.migrate(site_migrations())?
+        provide { PastesInDatabase, Pastes.App, http.Call.Loopback } {
+            let api = Pastes.Client { base: "http://local" }
+            assert (try api.create_paste(PasteCreateBody { expires_in_seconds: 59, ..sample_paste() }, .None)).is_err()
+            assert (try api.create_paste(PasteCreateBody { expires_in_seconds: std.u64.MAX, ..sample_paste() }, .None)).is_err()
+            assert (try api.create_paste(PasteCreateBody { content: .None, ..sample_paste() }, .None)).is_err()
+        }
+    }
+}
+
+test "a paste that has to be opened never holds plain text" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.Log.Null, sql.sqlite.Memory } {
+        let _ = sql.migrate(site_migrations())?
+        provide { PastesInDatabase, Pastes.App, http.Call.Loopback } {
+            let api = Pastes.Client { base: "http://local" }
+            let encrypted = EncryptedText { ciphertext: "sealed", nonce: "nonce", version: 1 }
+            let password = PasswordLock { salt: "salt", open_key: "right" }
+            let plain_update = PasteUpdateBody { title: "", language: "text", content: .Some("plain"), encrypted: .None, expires_in_seconds: .None }
+            assert (try api.create_paste(PasteCreateBody { burns_after_opening: true, ..sample_paste() }, .None)).is_err()
+            assert (try api.create_paste(PasteCreateBody { password: .Some(password.clone()), ..sample_paste() }, .None)).is_err()
+            let burning = api.create_paste(PasteCreateBody { content: .None, encrypted: .Some(encrypted.clone()), burns_after_opening: true, ..sample_paste() }, .None)?
+            let locked = api.create_paste(PasteCreateBody { content: .None, encrypted: .Some(encrypted.clone()), password: .Some(password.clone()), ..sample_paste() }, .None)?
+            assert (try api.update_paste(burning.paste.id, plain_update, burning.edit_key)).is_err()
+            assert (try api.update_paste(locked.paste.id, plain_update, locked.edit_key)).is_err()
+        }
+    }
+}

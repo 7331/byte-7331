@@ -1,0 +1,87 @@
+namespace paste_server
+
+/// Image links: upload an image, open one that burns, delete one.
+@derive(http.Api)
+service Media {
+    // MAXIMUM_IMAGE_BYTES plus 1 KB, because encrypting adds a little. Blood wants a plain number here.
+    @http.post(path: "/", status: 201, max_body: 26215424)
+    @http.raw_body(data)
+    @http.query_params(expires_in_seconds: "expires_in_seconds", burns_after_opening: "burns_after_opening")
+    @http.headers(client_ip: "X-Real-IP")
+    fn create_media(data: Vec<u8>, expires_in_seconds: u64, burns_after_opening: bool, client_ip: Option<str>) -> CreatedMedia fails { SiteError }
+
+    @http.post(path: "/{media_id}/open")
+    @http.headers(client_ip: "X-Real-IP")
+    fn open_media(media_id: str, client_ip: Option<str>) -> http.Response fails { SiteError }
+
+    @http.delete(path: "/{media_id}")
+    @http.headers(edit_key: "X-Edit-Key")
+    fn delete_media(media_id: str, edit_key: str) -> bool fails { SiteError }
+}
+
+layer MediaInFolder(media_folder: str): Media needs { sql.Db, std.sys.Clock, std.sys.Random, std.sys.Fs, std.Log } fails { ratelimit.Error } {
+    let upload_limiter: std.sync.Shared<std.sync.Mutex<ratelimit.KeyedLimiter<str>>> = open_client_limiter(UPLOADS_PER_MINUTE)?
+    let open_limiter: std.sync.Shared<std.sync.Mutex<ratelimit.KeyedLimiter<str>>> = open_client_limiter(OPENS_PER_MINUTE)?
+
+    /// Saves an image exactly as it arrives. One that burns has to arrive encrypted, like burn text, so a
+    /// readable image is refused there.
+    fn create_media(data: Vec<u8>, expires_in_seconds: u64, burns_after_opening: bool, client_ip: Option<str>) -> CreatedMedia fails { SiteError } {
+        require_request_budget(upload_limiter, client_ip)?
+        let image_extension = read_image_extension(data)
+        if data.len() == 0 || image_extension.is_some() == burns_after_opening { fail SiteError.InvalidRequest }
+        let expires_at = now_seconds() + parse_lifetime_seconds(expires_in_seconds)?
+        require_free_storage(data.len().to_i64())?
+        let edit_key = std.enc.base64_str(random_bytes(EDIT_KEY_BYTES)?, .UrlNoPad)
+        let media = MediaRow {
+            id: std.enc.hex_str(random_bytes(MEDIA_ID_BYTES)?),
+            extension: image_extension ?? SEALED_IMAGE_EXTENSION,
+            size_bytes: data.len().to_i64(),
+            burns_after_opening,
+            edit_key_sha256: hash_key(edit_key),
+            expires_at,
+        }
+        std.sys.Fs.write_atomic(media_file_path(media_folder, media), data) catch { _ => fail SiteError.StorageFailed }
+        insert_media(media) catch { _ => fail SiteError.StorageFailed }
+        std.Log.info("media_created", [.Str("media_id", media.id)])
+        let url = if burns_after_opening { "/${media.id}" } else { "/${media.id}.${media.extension}" }
+        CreatedMedia { id: media.id.clone(), url, expires_at: format_seconds(expires_at), edit_key }
+    }
+
+    /// Hands over an image that burns. The row goes first, so of two people opening it at once only one gets it.
+    fn open_media(media_id: str, client_ip: Option<str>) -> http.Response fails { SiteError } {
+        require_request_budget(open_limiter, client_ip)?
+        let media = get_media_row(media_id)?
+        if !media.burns_after_opening || !delete_media_row(media_id)? { fail SiteError.NotFound }
+        let path = media_file_path(media_folder, media)
+        let data = std.sys.Fs.read(path) catch { _ => fail SiteError.StorageFailed }
+        remove_media_file(path)
+        std.Log.info("media_burned", [.Str("media_id", media_id)])
+        http.Response.bytes(200, move data)
+    }
+
+    fn delete_media(media_id: str, edit_key: str) -> bool fails { SiteError } {
+        let media = get_media_row(media_id)?
+        if !has_key(edit_key, media.edit_key_sha256) { fail SiteError.WrongEditKey }
+        if !delete_media_row(media_id)? { fail SiteError.NotFound }
+        remove_media_file(media_file_path(media_folder, media))
+        true
+    }
+}
+
+/// Answers `/{id}.{extension}`. An image that burns is never here: it only comes out by opening it.
+fn serve_image(media_folder: str, file_name: str, request: http.Request) -> http.Response needs { sql.Db, std.sys.Clock, std.sys.Fs } {
+    let media = get_media_row(read_media_id(file_name)) catch { site_error => return http.Response.status(http.status_of(site_error)) }
+    if media.burns_after_opening || file_name != "${media.id}.${media.extension}" { return http.Response.status(404) }
+    http.serve_file(std.path.OsPath.from_str(media_folder), file_name, request, http.FileOptions { index: .None, cache_control: .Some("no-store"), max_buffered_bytes: MAXIMUM_IMAGE_BYTES })
+}
+
+/// Reads the image type from the first bytes, never from what the sender calls it.
+fn read_image_extension(data: [u8]) -> Option<str> {
+    if starts_with_bytes(data, [137, 80, 78, 71, 13, 10, 26, 10]) { return .Some("png") }
+    if starts_with_bytes(data, [255, 216, 255]) { return .Some("jpg") }
+    if starts_with_bytes(data, [71, 73, 70, 56]) { return .Some("gif") }
+    if data.len() > 12 && starts_with_bytes(data, [82, 73, 70, 70]) && starts_with_bytes(data[8..12], [87, 69, 66, 80]) { return .Some("webp") }
+    .None
+}
+
+fn starts_with_bytes(data: [u8], prefix: [u8]) -> bool { data.len() >= prefix.len() && data[0..prefix.len()] == prefix }

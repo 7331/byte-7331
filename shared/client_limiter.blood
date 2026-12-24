@@ -1,0 +1,18 @@
+namespace paste_server
+
+fn open_client_limiter(requests_per_minute: u64) -> std.sync.Shared<std.sync.Mutex<ratelimit.KeyedLimiter<str>>> fails { ratelimit.Error } {
+    let limiter = ratelimit.KeyedLimiter.new<str>(ratelimit.KeyedConfig {
+        rate: ratelimit.Rate.per_minute(requests_per_minute),
+        burst: requests_per_minute,
+        max_keys: REMEMBERED_CLIENTS,
+    })?
+    std.sync.Shared.new_mutex(limiter)
+}
+
+/// The proxy tells us who is asking. Requests that skip the proxy share one budget.
+fn require_request_budget(limiter: std.sync.Shared<std.sync.Mutex<ratelimit.KeyedLimiter<str>>>, client_ip: Option<str>) needs { std.sys.Clock } fails { SiteError } {
+    let client = client_ip ?? "local"
+    let now_nanoseconds = std.sys.Clock.now()
+    let is_allowed = std.sync.Shared.with_mutex(limiter, { mut clients => clients.allow(client.clone(), now_nanoseconds) ?? false })
+    if !is_allowed { fail SiteError.TooManyRequests }
+}
