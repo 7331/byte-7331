@@ -1,0 +1,399 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/geist-mono";
+
+/* The colours of the whole site. */
+:root {
+  --background: #161719;
+  --foreground: #eeeeef;
+  --card: #202123;
+  --card-foreground: #eeeeef;
+  --popover: #252628;
+  --popover-foreground: #eeeeef;
+  --primary: #e6e6e8;
+  --primary-foreground: #202123;
+  --secondary: #2b2c2f;
+  --secondary-foreground: #eeeeef;
+  --muted: #292a2d;
+  --muted-foreground: #a4a4ab;
+  --accent: #303135;
+  --accent-foreground: #eeeeef;
+  --destructive: #f08080;
+  --border: #38393d;
+  --input: #414247;
+  --ring: #a1a1aa;
+  --radius: 0.75rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --color-page: var(--card);
+  --color-toolbar: var(--card);
+  --color-well: var(--muted);
+  --color-well-border: var(--border);
+  --color-control: var(--secondary);
+  --color-control-hover: var(--accent);
+  --color-ink: var(--foreground);
+  --color-dim: var(--muted-foreground);
+  --color-faint: #777780;
+  --color-hairline: var(--border);
+  --color-primary-hover: #ffffff;
+  --color-selected-line: var(--accent);
+  --color-danger: var(--destructive);
+  --color-success: #8ac69a;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    color-scheme: dark;
+    -webkit-tap-highlight-color: transparent;
+    @apply bg-background font-sans text-ink;
+  }
+  body {
+    @apply antialiased;
+    font-size: 14px;
+  }
+  ::selection {
+    background: #55555f;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+}
+
+/* A 44px square hit area centred on a smaller control. The element must be positioned and its ::before free. */
+@utility touch-target-hit-area {
+  &::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* Rows that scroll sideways on a phone without a scrollbar. */
+@utility sideways-scroll-row {
+  overflow-x: auto;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Left and right padding that clears a notch (index.html sets viewport-fit=cover). */
+@utility safe-area-side-padding {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+@keyframes paste-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes paste-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+@utility animate-fade-in {
+  animation: paste-fade-in 150ms ease-out both;
+}
+@utility animate-pop-in {
+  animation: paste-pop-in 180ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* The window every page sits in. */
+.workspace-shell {
+  padding: clamp(12px, 5dvh, 56px) 16px;
+  min-height: 100dvh;
+}
+.workspace-panel {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  min-height: min(720px, calc(100dvh - 112px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: 0 24px 80px #0005;
+}
+.workspace-panel[data-fills-window="true"] {
+  height: calc(100dvh - clamp(24px, 10dvh, 112px));
+  min-height: 400px;
+}
+/* Fullscreen fills the screen: no rounded card, no shadow, no scrolling around it. */
+.workspace-shell[data-fullscreen="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  padding: 0;
+  height: 100dvh;
+  min-height: 0;
+  background: var(--card);
+}
+.workspace-shell[data-fullscreen="true"] > .workspace-panel {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: auto;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.workspace-shell[data-fullscreen="true"] > .workspace-panel[data-fills-window="true"] {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+body:has(.workspace-shell[data-fullscreen="true"]) {
+  overflow: hidden;
+}
+.workspace-toolbar {
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.workspace-shell[data-fullscreen="true"] .workspace-toolbar {
+  border-radius: 0;
+  padding-top: env(safe-area-inset-top);
+}
+.media-surface {
+  position: fixed;
+  inset: max(16px, 5dvh) max(16px, calc((100vw - 1120px) / 2));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: 0 24px 80px #0005;
+}
+.media-surface[data-fullscreen="true"] {
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding-top: env(safe-area-inset-top);
+}
+.markdown-content {
+  color: var(--foreground);
+  font-size: 15px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.markdown-content > :first-child {
+  margin-top: 0;
+}
+.markdown-content h1,
+.markdown-content h2,
+.markdown-content h3 {
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
+  margin: 1.4em 0 0.65em;
+}
+.markdown-content h1 {
+  font-size: 2em;
+}
+.markdown-content h2 {
+  font-size: 1.5em;
+}
+.markdown-content h3 {
+  font-size: 1.2em;
+}
+.markdown-content p,
+.markdown-content ul,
+.markdown-content ol,
+.markdown-content blockquote,
+.markdown-content pre,
+.markdown-content table {
+  margin: 0 0 1em;
+}
+.markdown-content ul {
+  list-style: disc;
+  padding-left: 1.5em;
+}
+.markdown-content ol {
+  list-style: decimal;
+  padding-left: 1.5em;
+}
+.markdown-content li > p {
+  margin-bottom: 0.25em;
+}
+.markdown-content blockquote {
+  border-left: 2px solid var(--input);
+  padding-left: 1em;
+  color: var(--muted-foreground);
+}
+.markdown-content a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.markdown-content code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background: var(--muted);
+  border-radius: 4px;
+  padding: 0.15em 0.35em;
+}
+.markdown-content pre {
+  max-width: 100%;
+  overflow: auto;
+  padding: 1em;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+}
+.markdown-content pre code {
+  padding: 0;
+  background: none;
+}
+.markdown-content table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.markdown-content th,
+.markdown-content td {
+  border: 1px solid var(--border);
+  padding: 0.5em 0.75em;
+}
+.markdown-content th {
+  background: var(--muted);
+}
+.markdown-content img {
+  display: block;
+  max-width: 100%;
+  max-height: 60dvh;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.markdown-content hr {
+  border-color: var(--border);
+  margin: 1.5em 0;
+}
+.markdown-content .contains-task-list {
+  list-style: none;
+}
+.markdown-content input[type="checkbox"] {
+  margin-right: 0.5em;
+  accent-color: var(--primary);
+}
+@media (max-width: 639px) {
+  .workspace-shell {
+    padding: 12px;
+  }
+  .workspace-panel {
+    min-height: calc(100dvh - 24px);
+  }
+  .workspace-panel[data-fills-window="true"] {
+    height: calc(100dvh - 24px);
+  }
+  .media-surface {
+    inset: 12px;
+  }
+}
+
+/* Short animations when you press something, never while you type. */
+@media (prefers-reduced-motion: no-preference) {
+  .interactive-control {
+    transition:
+      background-color 140ms ease,
+      color 140ms ease,
+      border-color 140ms ease,
+      box-shadow 140ms ease,
+      transform 120ms ease;
+  }
+  .interactive-control:active:not(:disabled):not([data-disabled]) {
+    transform: scale(0.97);
+  }
+  .sharing-panel[data-state="active"] {
+    animation: paste-fade-in 140ms ease-out;
+  }
+  .media-surface[data-state="open"] {
+    animation: paste-pop-in 160ms ease-out;
+  }
+  .workspace-shell {
+    transition: padding 200ms ease-out;
+  }
+  .workspace-panel {
+    transition:
+      max-width 200ms ease-out,
+      height 200ms ease-out,
+      border-radius 200ms ease-out;
+  }
+  .media-surface {
+    transition:
+      inset 200ms ease-out,
+      border-radius 200ms ease-out;
+  }
+  [data-success="true"] svg {
+    animation: feedback-confirmed 180ms ease-out;
+  }
+}
+@keyframes feedback-confirmed {
+  from {
+    opacity: 0.4;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Menus close at once. An unfinished closing animation would leave them on the page. */
+[data-slot="dropdown-menu-content"][data-state="closed"],
+[data-slot="popover-content"][data-state="closed"] {
+  animation: none;
+}
+
+/* In fullscreen, dialogs fade in without the zoom. */
+.media-surface[data-fullscreen="true"][data-state="open"] {
+  animation: paste-fade-in 160ms ease-out;
+}

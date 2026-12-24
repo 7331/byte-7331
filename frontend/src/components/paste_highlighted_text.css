@@ -1,0 +1,51 @@
+/* Token colours from Ghostbin's Monokai (Pygments monokai, DHowett/spectre public/css/theme-pygments.css) on its
+   #2a2a2a page. */
+.paste_syntax_highlighting {
+  --syntax-keyword: #66d9ef;
+  --syntax-title: #a6e22e;
+  --syntax-constant: #ae81ff;
+  --syntax-string: #e6db74;
+  --syntax-built-in: #66d9ef;
+  --syntax-comment: #75715e;
+  --syntax-tag: #f92672;
+}
+.paste_syntax_highlighting :is(.hljs-doctag, .hljs-keyword, .hljs-template-tag, .hljs-template-variable, .hljs-type) {
+  color: var(--syntax-keyword);
+}
+.paste_syntax_highlighting .hljs-title {
+  color: var(--syntax-title);
+}
+.paste_syntax_highlighting
+  :is(
+    .hljs-attr,
+    .hljs-attribute,
+    .hljs-literal,
+    .hljs-meta,
+    .hljs-number,
+    .hljs-operator,
+    .hljs-variable,
+    .hljs-selector-attr,
+    .hljs-selector-class,
+    .hljs-selector-id,
+    .hljs-section
+  ) {
+  color: var(--syntax-constant);
+}
+.paste_syntax_highlighting :is(.hljs-regexp, .hljs-string) {
+  color: var(--syntax-string);
+}
+.paste_syntax_highlighting :is(.hljs-built_in, .hljs-symbol, .hljs-bullet) {
+  color: var(--syntax-built-in);
+}
+.paste_syntax_highlighting :is(.hljs-comment, .hljs-code, .hljs-formula) {
+  color: var(--syntax-comment);
+}
+.paste_syntax_highlighting :is(.hljs-name, .hljs-quote, .hljs-selector-tag, .hljs-selector-pseudo) {
+  color: var(--syntax-tag);
+}
+.paste_syntax_highlighting .hljs-emphasis {
+  font-style: italic;
+}
+.paste_syntax_highlighting :is(.hljs-strong, .hljs-section) {
+  font-weight: 600;
+}

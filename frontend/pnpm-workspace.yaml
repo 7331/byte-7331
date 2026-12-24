@@ -1,0 +1,2 @@
+# Blood reads every folder of the repository and stops at a symlink, so node_modules has none.
+nodeLinker: hoisted
